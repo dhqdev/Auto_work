@@ -120,6 +120,7 @@ jobs:
     if: needs.version.outputs.version != ''
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
         include:
           - image: backend
@@ -155,7 +156,8 @@ jobs:
 
   release:
     name: Release no GitHub
-    needs: [version, backend, frontend, docker]
+    # Não espera as imagens Docker: se uma falhar, a release com os pacotes sai assim mesmo.
+    needs: [version, backend, frontend]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

@@ -334,7 +334,7 @@ Para um push sem versão nova, coloque `[skip release]` na mensagem. O cálculo 
 
 | Workflow | Quando | O que faz |
 |---|---|---|
-| `ci.yml` | push em outros branches e pull requests | Testes do backend (com Chromium) e build do front-end |
+| `ci.yml` | push em outros branches e pull requests | Testes do backend (com Chromium), build do front-end e das imagens Docker |
 | `release.yml` | push na `main` | Roda o CI, cria a tag, gera os pacotes e publica a release |
 
 Pacotes de cada versão:

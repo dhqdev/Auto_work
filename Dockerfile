@@ -22,7 +22,10 @@ WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY autowork ./autowork
 COPY --from=frontend /app/dist ./autowork/web/dist
-RUN if [ -n "$VERSION" ]; then sed -i "s/^version = \".*\"/version = \"${VERSION}\"/" pyproject.toml; fi \
+# libatomic1: o Node que vem dentro do Playwright precisa dela e a imagem slim não traz.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 \
+    && if [ -n "$VERSION" ]; then sed -i "s/^version = \".*\"/version = \"${VERSION}\"/" pyproject.toml; fi \
     && pip install . \
     && python -m playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/* /root/.cache

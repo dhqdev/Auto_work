@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -35,7 +36,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     score INTEGER,
     score_details TEXT,
     dedupe_key TEXT NOT NULL,
-    notes TEXT NOT NULL DEFAULT ''
+    notes TEXT NOT NULL DEFAULT '',
+    extra TEXT NOT NULL DEFAULT '{}'
 );
 CREATE INDEX IF NOT EXISTS jobs_status ON jobs (status);
 CREATE INDEX IF NOT EXISTS jobs_dedupe ON jobs (dedupe_key);
@@ -137,16 +139,43 @@ class StoredJob:
 
 
 class Tracker:
+    """Cada thread (painel, robô, monitor) usa a sua própria conexão com o mesmo arquivo."""
+
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
-        self.db = sqlite3.connect(path, check_same_thread=False)
-        self.db.row_factory = sqlite3.Row
-        self.db.executescript(SCHEMA)
-        self.db.commit()
+        self._local = threading.local()
+        self._connections: list[sqlite3.Connection] = []
+        self._lock = threading.Lock()
+        db = self.db
+        db.executescript(SCHEMA)
+        columns = {row[1] for row in db.execute("PRAGMA table_info(jobs)")}
+        if "extra" not in columns:  # bancos da versão 0.1
+            db.execute("ALTER TABLE jobs ADD COLUMN extra TEXT NOT NULL DEFAULT '{}'")
+        db.commit()
+
+    @property
+    def db(self) -> sqlite3.Connection:
+        connection = getattr(self._local, "connection", None)
+        if connection is None:
+            connection = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA journal_mode=WAL")
+            connection.execute("PRAGMA busy_timeout=30000")
+            self._local.connection = connection
+            with self._lock:
+                self._connections.append(connection)
+        return connection
 
     def close(self) -> None:
-        self.db.close()
+        with self._lock:
+            for connection in self._connections:
+                try:
+                    connection.close()
+                except sqlite3.ProgrammingError:
+                    pass
+            self._connections.clear()
+        self._local = threading.local()
 
     # ------------------------------------------------------------------ vagas
 
@@ -157,10 +186,10 @@ class Tracker:
         if existing:
             self.db.execute(
                 "UPDATE jobs SET title=?, company=?, location=?, remote=?, region=?, url=?, apply_url=?, description=?, "
-                "salary=?, employment_type=?, posted_at=?, updated_at=? WHERE id=?",
+                "salary=?, employment_type=?, posted_at=?, updated_at=?, extra=? WHERE id=?",
                 (
                     job.title, job.company, job.location, int(job.remote), job.region, job.url, job.apply_url,
-                    job.description or "", job.salary, job.employment_type, _iso(job.posted_at), stamp, job.id,
+                    job.description or "", job.salary, job.employment_type, _iso(job.posted_at), stamp, _extra(job), job.id,
                 ),
             )
             self.db.commit()
@@ -170,15 +199,18 @@ class Tracker:
             return False
         self.db.execute(
             "INSERT INTO jobs (id, source, external_id, title, company, location, remote, region, url, apply_url, description, "
-            "salary, employment_type, posted_at, found_at, updated_at, dedupe_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "salary, employment_type, posted_at, found_at, updated_at, dedupe_key, extra) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 job.id, job.source, job.external_id, job.title, job.company, job.location, int(job.remote), job.region,
                 job.url, job.apply_url, job.description or "", job.salary, job.employment_type, _iso(job.posted_at),
-                stamp, stamp, job.dedupe_key,
+                stamp, stamp, job.dedupe_key, _extra(job),
             ),
         )
         self.db.commit()
         return True
+
+    def has_job(self, job_id: str) -> bool:
+        return self.db.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone() is not None
 
     def get(self, job_id: str) -> StoredJob | None:
         row = self.db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
@@ -203,6 +235,58 @@ class Tracker:
             query += " LIMIT ?"
             params.append(limit)
         return [_stored(row) for row in self.db.execute(query, params).fetchall()]
+
+    def search_jobs(
+        self,
+        statuses: tuple[str, ...] | None = None,
+        text: str = "",
+        source: str = "",
+        min_score: int | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        order: str = "score",
+    ) -> tuple[list[StoredJob], int]:
+        """Vagas para o painel: filtro por status, texto, fonte e nota, com paginação."""
+        where: list[str] = []
+        params: list[Any] = []
+        if statuses:
+            where.append(f"status IN ({','.join('?' for _ in statuses)})")
+            params += list(statuses)
+        if text:
+            where.append("(title LIKE ? OR company LIKE ? OR location LIKE ?)")
+            params += [f"%{text}%"] * 3
+        if source:
+            where.append("source = ?")
+            params.append(source)
+        if min_score is not None:
+            where.append("score >= ?")
+            params.append(min_score)
+        clause = (" WHERE " + " AND ".join(where)) if where else ""
+        total = int(self.db.execute(f"SELECT count(*) FROM jobs{clause}", params).fetchone()[0])
+        ordering = {
+            "score": "score IS NULL, score DESC, found_at DESC",
+            "recent": "found_at DESC",
+            "updated": "updated_at DESC",
+        }.get(order, "score IS NULL, score DESC, found_at DESC")
+        rows = self.db.execute(f"SELECT * FROM jobs{clause} ORDER BY {ordering} LIMIT ? OFFSET ?", [*params, limit, offset]).fetchall()
+        return [_stored(row) for row in rows], total
+
+    def sources(self) -> dict[str, int]:
+        return {row[0]: row[1] for row in self.db.execute("SELECT source, count(*) FROM jobs GROUP BY source ORDER BY 2 DESC")}
+
+    def daily(self, days: int = 30) -> list[dict[str, Any]]:
+        """Por dia (UTC): vagas encontradas e candidaturas enviadas nos últimos `days` dias."""
+        since = (datetime.now(UTC) - timedelta(days=days - 1)).date()
+        found = {row[0]: row[1] for row in self.db.execute(
+            "SELECT substr(found_at, 1, 10), count(*) FROM jobs WHERE found_at >= ? GROUP BY 1", (since.isoformat(),))}
+        sent = {row[0]: row[1] for row in self.db.execute(
+            "SELECT substr(started_at, 1, 10), count(*) FROM applications WHERE started_at >= ? AND status IN ('submitted','unconfirmed') GROUP BY 1",
+            (since.isoformat(),))}
+        result = []
+        for offset in range(days):
+            day = (since + timedelta(days=offset)).isoformat()
+            result.append({"day": day, "found": found.get(day, 0), "sent": sent.get(day, 0)})
+        return result
 
     def set_status(self, job_id: str, status: str, reason: str = "") -> None:
         if status not in STATUS_LABELS:
@@ -374,12 +458,20 @@ def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
 
 
+def _extra(job: Job) -> str:
+    return json.dumps(job.extra, ensure_ascii=False, default=str)
+
+
 def _stored(row: sqlite3.Row) -> StoredJob:
     posted = datetime.fromisoformat(row["posted_at"]) if row["posted_at"] else None
+    try:
+        extra = json.loads(row["extra"] or "{}")
+    except (IndexError, ValueError):
+        extra = {}
     job = Job(
         source=row["source"], external_id=row["external_id"], title=row["title"], company=row["company"], url=row["url"],
         location=row["location"], remote=bool(row["remote"]), apply_url=row["apply_url"], description=row["description"],
-        salary=row["salary"], employment_type=row["employment_type"], posted_at=posted, region=row["region"],
+        salary=row["salary"], employment_type=row["employment_type"], posted_at=posted, region=row["region"], extra=extra,
     )
     details = json.loads(row["score_details"]) if row["score_details"] else {}
     return StoredJob(job, row["status"], row["status_reason"], row["score"], details, row["found_at"], row["notes"])

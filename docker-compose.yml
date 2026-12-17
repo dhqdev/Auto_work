@@ -1,0 +1,22 @@
+# Auto_work com Docker. Seus dados (perfil, config, .env com a chave, banco) ficam em ./workspace.
+#   docker compose up -d
+#   Painel completo: http://127.0.0.1:8765   (ou o front separado em http://127.0.0.1:8080)
+# As imagens são publicadas pelo GitHub Actions a cada versão; "build:" permite gerar localmente.
+services:
+  backend:
+    image: ghcr.io/dhqdev/auto_work-backend:latest
+    build: .
+    restart: unless-stopped
+    volumes:
+      - ./workspace:/data
+    ports:
+      - "127.0.0.1:8765:8765"
+
+  frontend:
+    image: ghcr.io/dhqdev/auto_work-frontend:latest
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:8080:80"

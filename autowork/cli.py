@@ -22,6 +22,21 @@ from autowork.llm import LLM, LLMAuthError, LLMCreditError, LLMError
 from autowork.models import Job, Profile
 
 app = typer.Typer(help="Auto_work: busca vagas, adapta seu currículo e se candidata com IA (OpenRouter).", no_args_is_help=True)
+
+
+def _version(value: bool) -> None:
+    if value:
+        from autowork import __version__
+
+        console.print(f"Auto_work {__version__}")
+        raise typer.Exit()
+
+
+@app.callback()
+def main(
+    versao: bool = typer.Option(False, "--version", "--versao", callback=_version, is_eager=True, help="Mostra a versão e sai."),
+) -> None:
+    """Auto_work: busca vagas, adapta seu currículo e se candidata com IA (OpenRouter)."""
 perfil_app = typer.Typer(help="Seu perfil de candidato (profile.yaml).", no_args_is_help=True)
 respostas_app = typer.Typer(help="Banco de respostas para perguntas dos formulários.", invoke_without_command=True)
 app.add_typer(perfil_app, name="perfil")
@@ -136,11 +151,11 @@ class ConsoleUI:
 
 @app.command()
 def iniciar() -> None:
-    """Cria config.yaml, profile.yaml e .env de exemplo na pasta atual."""
+    """Prepara a pasta de trabalho: config.yaml, .env e um perfil de exemplo (profile.example.yaml)."""
     root = state.workspace.root
     templates = files("autowork") / "templates"
     created = []
-    for name, target in (("config.example.yaml", "config.yaml"), ("profile.example.yaml", "profile.yaml"), ("env.example", ".env")):
+    for name, target in (("config.example.yaml", "config.yaml"), ("profile.example.yaml", "profile.example.yaml"), ("env.example", ".env")):
         path = root / target
         if path.exists():
             continue
@@ -152,10 +167,11 @@ def iniciar() -> None:
         console.print("Criados: " + ", ".join(created))
     console.print(
         "\nPróximos passos:\n"
-        "  1. Coloque sua chave da OpenRouter no arquivo [bold].env[/] (OPENROUTER_API_KEY=...)\n"
-        "  2. [bold]autowork perfil importar SEU_CURRICULO.pdf[/]  (ou edite profile.yaml à mão)\n"
-        "  3. Ajuste palavras-chave e fontes em [bold]config.yaml[/]\n"
-        "  4. [bold]autowork diagnostico[/] e depois [bold]autowork rodar[/]"
+        "  1. [bold]autowork painel[/]: abre o painel no navegador\n"
+        "  2. Em Configurações, coloque sua chave da OpenRouter\n"
+        "  3. Em Meu perfil, envie seu currículo: a IA preenche tudo\n"
+        "  4. Em Fontes, escolha palavras-chave e sites, e clique em Buscar agora\n"
+        "[dim]Pelo terminal: autowork perfil importar CURRICULO.pdf · autowork rodar · autowork --help[/]"
     )
 
 
@@ -227,8 +243,16 @@ def buscar() -> None:
     """Busca vagas em todas as fontes ativadas e aplica os filtros."""
     from autowork.pipeline import run_search
 
+    from autowork.pipeline import sites_enabled
+
     profile = _maybe_profile()
-    stats = run_search(state.workspace, state.settings, state.tracker, profile, log=lambda line: console.print(f"[dim]{line}[/]"))
+    settings = state.settings
+    llm = state.llm() if sites_enabled(settings) and api_key() else None
+    interactive = sys.stdin.isatty() and not settings.apply.headless
+    stats = run_search(
+        state.workspace, settings, state.tracker, profile, log=lambda line: console.print(f"[dim]{line}[/]"), llm=llm,
+        ask_human=ConsoleUI().ask_human if interactive else None,
+    )
     table = Table(title="Busca", header_style="bold")
     table.add_column("Fonte")
     table.add_column("Vagas", justify="right")
@@ -375,10 +399,11 @@ def adicionar(
     """Adiciona uma vaga que você achou em outro lugar e já a coloca na fila."""
     from urllib.parse import urlsplit
 
+    from autowork.config import allowed_restricted_hosts
     from autowork.filters import blocked_host
 
-    if blocked := blocked_host(url):
-        fail(f"{blocked} proíbe candidaturas automáticas nos termos de uso: candidate-se por lá você mesmo.")
+    if blocked := blocked_host(url, allowed_restricted_hosts(state.settings.search)):
+        fail(f"{blocked} proíbe robôs nos termos de uso. Candidate-se por lá você mesmo, ou libere o site em search.sites (accept_terms_risk).")
     job = Job(source="manual", external_id="", title=titulo or "Vaga", company=empresa or (urlsplit(url).hostname or ""), url=url, description=descricao)
     state.tracker.upsert_job(job)
     state.tracker.set_status(job.id, "approved", "adicionada por você")
@@ -534,17 +559,62 @@ def navegador(url: str = typer.Argument("https://portal.gupy.io", help="Endereç
 
 @app.command()
 @handle_errors
-def painel(porta: int = typer.Option(8765, help="Porta local"), abrir: bool = typer.Option(True, help="Abre no navegador")) -> None:
-    """Abre o painel web (só no seu computador) para ver e gerenciar vagas e candidaturas."""
+def painel(
+    porta: int = typer.Option(8765, help="Porta local"),
+    abrir: bool = typer.Option(True, help="Abre no navegador"),
+    host: str = typer.Option("127.0.0.1", help="Endereço (deixe 127.0.0.1: o painel não tem senha)"),
+) -> None:
+    """Abre o painel (front-end) e liga o robô: fila de tarefas, monitoramento e perguntas para você."""
+    import threading
+
     import uvicorn
 
     from autowork.web.app import create_app
 
     url = f"http://127.0.0.1:{porta}"
-    console.print(f"Painel em [bold]{url}[/] (Ctrl+C para sair)")
+    console.print(Panel(f"Painel em [bold]{url}[/]\nPasta de trabalho: {state.workspace.root}\n(Ctrl+C para sair)", title="Auto_work", border_style="cyan"))
+    if host not in ("127.0.0.1", "localhost"):
+        console.print("[yellow]![/] O painel não tem senha: só exponha fora do seu computador atrás de algo que proteja o acesso.")
     if abrir:
-        webbrowser.open(url)
-    uvicorn.run(create_app(state.workspace), host="127.0.0.1", port=porta, log_level="warning")
+        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
+    uvicorn.run(create_app(state.workspace), host=host, port=porta, log_level="warning")
+
+
+@app.command()
+@handle_errors
+def monitorar(
+    intervalo: Optional[int] = typer.Option(None, help="Minutos entre as rodadas (padrão: monitor.interval_minutes)"),
+    candidatar: Optional[bool] = typer.Option(None, help="Candidata-se às aprovadas em cada rodada (padrão: monitor.apply)"),
+    rodadas: int = typer.Option(0, help="Para depois de N rodadas (0 = sem fim)"),
+) -> None:
+    """Fica de plantão no terminal: busca, avalia e (se quiser) se candidata de tempos em tempos."""
+    import time
+
+    count = 0
+    while True:
+        count += 1
+        settings = state.workspace.settings()
+        state._settings = settings
+        minutes = intervalo or settings.monitor.interval_minutes
+        console.rule(f"Rodada {count}")
+        try:
+            buscar()
+        except typer.Exit:
+            pass
+        if state.workspace.profile_file.is_file():
+            try:
+                avaliar(None)
+            except typer.Exit:
+                pass
+            if candidatar if candidatar is not None else settings.monitor.apply:
+                try:
+                    _apply(None, None, None)
+                except typer.Exit:
+                    pass
+        if rodadas and count >= rodadas:
+            break
+        console.print(f"[dim]Próxima rodada em {minutes} minutos (Ctrl+C para parar).[/]")
+        time.sleep(max(5, minutes) * 60)
 
 
 @app.command()

@@ -19,3 +19,7 @@ data/
 workspace/
 *.pdf
 !tests/fixtures/*.pdf
+autowork/web/dist/
+frontend/node_modules/
+frontend/dist/
+candidaturas.csv

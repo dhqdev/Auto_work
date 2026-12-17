@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
-from autowork.config import BLOCKED_HOSTS, SearchSettings
+from autowork.config import TERMS_RESTRICTED, SearchSettings, allowed_restricted_hosts
 from autowork.models import Job, normalize
 
 # Restrições de vagas remotas que aceitam quem mora no Brasil.
@@ -28,12 +28,19 @@ def _contains_all(text: str, phrase: str) -> bool:
     return bool(words) and all(re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", text) for word in words)
 
 
-def blocked_host(url: str) -> str:
+def restricted_host(url: str) -> str:
+    """O site restrito (termos proíbem robôs) a que o link pertence, ou ""."""
     host = (urlsplit(url).hostname or "").lower()
-    for blocked in BLOCKED_HOSTS:
-        if host == blocked or host.endswith("." + blocked):
-            return blocked
+    for restricted in TERMS_RESTRICTED:
+        if host == restricted or host.endswith("." + restricted):
+            return restricted
     return ""
+
+
+def blocked_host(url: str, allowed: set[str] | frozenset[str] = frozenset()) -> str:
+    """O site restrito do link, se você não o liberou em search.sites (accept_terms_risk)."""
+    restricted = restricted_host(url)
+    return restricted if restricted and restricted not in allowed else ""
 
 
 def region_accepts(region: str, country: str) -> bool:
@@ -50,8 +57,9 @@ def judge(job: Job, settings: SearchSettings, country: str = "Brasil", now: date
     title = normalize(job.title)
     if not title:
         return Verdict(False, "sem título")
-    if blocked := blocked_host(job.apply_url) or blocked_host(job.url):
-        return Verdict(False, f"o site {blocked} proíbe candidaturas automáticas")
+    allowed = allowed_restricted_hosts(settings)
+    if blocked := blocked_host(job.apply_url, allowed) or blocked_host(job.url, allowed):
+        return Verdict(False, f"o site {blocked} proíbe robôs nos termos de uso (libere em Fontes, por sua conta e risco)")
     for word in settings.exclude_keywords:
         if _contains_all(title, word):
             return Verdict(False, f"título tem '{word}'")

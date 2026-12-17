@@ -21,7 +21,8 @@ def load_profile(workspace: Workspace) -> Profile:
     path = workspace.profile_file
     if not path.is_file():
         raise ConfigError(
-            "Ainda não há perfil. Rode 'autowork perfil importar SEU_CURRICULO.pdf' ou copie profile.example.yaml para profile.yaml."
+            "Ainda não há perfil. Envie seu currículo em Meu perfil (autowork painel), rode "
+            "'autowork perfil importar SEU_CURRICULO.pdf' ou copie profile.example.yaml para profile.yaml."
         )
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8-sig")) or {}

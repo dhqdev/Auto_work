@@ -18,7 +18,8 @@ from autowork.apply.liveness import is_closed
 from autowork.apply.mail import MailReader
 from autowork.apply.tools import ApplyContext, PageDriver, base_domain
 from autowork.apply.verify import classify, settle
-from autowork.config import Settings, Workspace, imap_password
+from autowork.apply import email_apply
+from autowork.config import Settings, Workspace, allowed_restricted_hosts, imap_password, smtp_password
 from autowork.db import SENT, StoredJob, Tracker
 from autowork.documents.generate import JobDocuments, generate_documents
 from autowork.filters import blocked_host
@@ -41,7 +42,9 @@ REASONS = {
     "user_declined": "você decidiu não enviar",
     "already_applied": "você já tinha se candidatado",
     "page_not_loaded": "a página da vaga não abriu",
-    "blocked_site": "o site proíbe candidaturas automáticas",
+    "blocked_site": "o site proíbe robôs nos termos de uso (libere em Fontes, se quiser assumir o risco)",
+    "email_only": "a vaga só aceita currículo por e-mail",
+    "no_smtp": "a vaga pede currículo por e-mail e o envio de e-mail não está configurado",
     "duplicate": "você já se candidatou a esta vaga por outra fonte",
     "other": "não foi possível concluir",
 }
@@ -99,16 +102,19 @@ class Applier:
         job = stored.job
         if stored.status in SENT:
             return ApplyOutcome("skipped", "already_applied")
-        if blocked_host(job.apply_url) or blocked_host(job.url):
+        allowed = allowed_restricted_hosts(self.settings.search)
+        if blocked_host(job.apply_url, allowed) or blocked_host(job.url, allowed):
             self.tracker.set_status(job.id, "blocked", REASONS["blocked_site"])
             return ApplyOutcome("blocked", "blocked_site")
         if self.tracker.already_applied_like(job):
             self.tracker.set_status(job.id, "skipped", REASONS["duplicate"])
             return ApplyOutcome("skipped", "duplicate")
-        self.ui.log(f"Conferindo se a vaga ainda está aberta: {job.apply_url}")
-        if self.liveness(job.apply_url):
-            self.tracker.set_status(job.id, "closed", "a página diz que a vaga foi encerrada")
-            return ApplyOutcome("closed", "closed")
+        # Sites lidos pelo navegador (LinkedIn, Indeed...) não respondem bem a robôs HTTP: a IA confere na página.
+        if not job.extra.get("browser_site"):
+            self.ui.log(f"Conferindo se a vaga ainda está aberta: {job.apply_url}")
+            if self.liveness(job.apply_url):
+                self.tracker.set_status(job.id, "closed", "a página diz que a vaga foi encerrada")
+                return ApplyOutcome("closed", "closed")
 
         documents = generate_documents(self.workspace, self.settings, self.profile, job, self.llm, log=self.ui.log)
         mode = self.settings.apply.mode
@@ -121,6 +127,22 @@ class Applier:
         page = None
         outcome = ApplyOutcome("failed", "other")
         driver: PageDriver | None = None
+        email_to = str(job.extra.get("apply_email") or "")
+        if email_to and self.settings.email.apply_by_email:
+            try:
+                outcome = self._send_email(job, documents, application_id, email_to, str(job.extra.get("email_subject") or ""))
+                return outcome
+            except Exception as error:  # noqa: BLE001
+                from autowork.llm import LLMAuthError, LLMCreditError
+
+                if isinstance(error, (LLMAuthError, LLMCreditError)):
+                    raise
+                outcome = ApplyOutcome("failed", "other", summary=f"{type(error).__name__}: {error}")
+                return outcome
+            finally:
+                outcome.cost = self.llm.usage.cost - cost_before
+                self.llm.budget = None
+                self._record(job, application_id, outcome)
         try:
             page = self.browser.new_page()
             try:
@@ -192,6 +214,9 @@ class Applier:
             result = agent.run(message)
             if result.status == "already_applied":
                 return ApplyOutcome("submitted", "already_applied", result.summary, evidence="A página diz que você já se candidatou.", steps=result.steps, final_url=driver.page.url)
+            if result.status != "ready" and result.reason == "email_only" and "@" in result.missing and self.settings.email.apply_by_email:
+                address, _, subject = result.missing.partition("|")
+                return self._send_email(job, documents, application_id, address.strip(), subject.strip())
             if result.status != "ready":
                 return self._blocked(result, driver)
             if self.settings.apply.mode == "dry_run":
@@ -228,6 +253,31 @@ class Applier:
                 continue
             return ApplyOutcome("unconfirmed", "", result.summary, evidence=verdict.evidence, final_url=after.get("url", ""), steps=agent.steps)
         return ApplyOutcome("unconfirmed", "stuck", "Etapas demais depois do envio.", steps=agent.steps, final_url=driver.page.url)
+
+    def _send_email(self, job: Job, documents: JobDocuments, application_id: int, to: str, subject_hint: str) -> ApplyOutcome:
+        """Candidatura por e-mail: escreve, mostra (no modo review), envia e guarda uma cópia (.eml)."""
+        settings = self.settings.email
+        draft = email_apply.compose(self.llm, self.settings.llm.writer_model, self.profile, job, subject_hint, documents.cover_letter_text or "")
+        sender = settings.sender_name or self.profile.name
+        attachments = [path for path in (documents.resume_pdf,) if path]
+        message = email_apply.build_message(settings, sender, to, draft, attachments)
+        copy = self.workspace.applications_dir / f"{application_id}.eml"
+        copy.write_bytes(bytes(message))
+        for question, answer in (("E-mail: para", to), ("E-mail: assunto", draft.subject), ("E-mail: mensagem", draft.body),
+                                 ("E-mail: anexo", ", ".join(path.name for path in attachments))):
+            self.tracker.record_field(application_id, question, answer, "email")
+        self.ui.log(f"Candidatura por e-mail para {to}: {draft.subject}")
+        if self.settings.apply.mode == "dry_run":
+            return ApplyOutcome("dry_run", "", "Candidatura por e-mail", evidence=f"Modo teste: e-mail para {to} preparado e não enviado ({copy.name}).")
+        password = smtp_password()
+        if not email_apply.smtp_ready(settings, password):
+            return ApplyOutcome("blocked", "no_smtp", "Candidatura por e-mail", evidence=f"Configure o SMTP em Configurações, ou envie você mesmo para {to} (rascunho em {copy.name}).")
+        if self.settings.apply.mode == "review":
+            fields = self.tracker.application_fields(application_id)
+            if not self.ui.confirm_submit(job, fields, f"Candidatura por e-mail para {to}"):
+                return ApplyOutcome("skipped", "user_declined", "Candidatura por e-mail")
+        email_apply.send(settings, password, message)
+        return ApplyOutcome("submitted", "", "Candidatura por e-mail", evidence=f"E-mail enviado para {to} com o currículo anexo.", final_url=f"mailto:{to}")
 
     def _blocked(self, result: AgentResult, driver: PageDriver) -> ApplyOutcome:
         if result.reason == "closed":
@@ -284,7 +334,7 @@ class Applier:
         personal.add(normalize(self.profile.name))
         for item in self.tracker.application_fields(application_id):
             question, answer, kind = item["question"], item["answer"], item["kind"]
-            if kind in ("file", "secret") or len(normalize(question)) < 4 or not answer.strip():
+            if kind in ("file", "secret", "email") or len(normalize(question)) < 4 or not answer.strip():
                 continue
             if normalize(answer) in personal:
                 continue

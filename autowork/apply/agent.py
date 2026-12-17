@@ -55,6 +55,8 @@ LIMITES
 - Login e cadastro só no próprio site, com o e-mail do candidato (account_info) e fill_secret("account_password").
   Nunca use "Entrar com Google/LinkedIn/Facebook/Apple/Indeed". Código por e-mail: get_email_code. Login com segundo
   fator ou que não funciona: ask_human; senão finish blocked "login".
+- Vaga sem formulário que pede "envie seu currículo para <e-mail>": finish blocked "email_only" com missing_field =
+  o e-mail (e " | assunto" se a vaga pedir um assunto). O sistema manda o e-mail pelo candidato.
 - Vaga encerrada ou página quebrada: finish blocked ("closed" ou "broken_page"). "Você já se candidatou": finish
   already_applied.
 - Uma ação que não mudou nada não funciona na segunda vez: tente outro caminho (outra ferramenta, rolar, ler de novo).

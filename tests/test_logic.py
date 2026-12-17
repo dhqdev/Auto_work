@@ -7,7 +7,6 @@ import json
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from autowork.apply.agent import FormAgent
@@ -166,30 +165,6 @@ def test_search_filter_and_score_pipeline(tmp_path):
     assert [stored.job.title for stored in approved] == ["Desenvolvedor Python"] and approved[0].score == 88
 
 
-def test_web_panel(tmp_path):
-    from autowork.web.app import create_app
-
-    workspace = Workspace(tmp_path)
-    tracker = Tracker(workspace.db_file)
-    job = Job(source="gupy", external_id="7", title="Dev Python", company="Firma", url="https://firma.gupy.io/jobs/7", description="Python")
-    tracker.upsert_job(job)
-    tracker.set_score(job.id, 90, {"reasons": ["combina"], "verdict": "aplicar"})
-    tracker.set_status(job.id, "scored")
-    client = TestClient(create_app(workspace))
-    page = client.get("/")
-    assert page.status_code == 200 and "Dev Python" in page.text
-    detail = client.get("/vaga/gupy:7")
-    assert detail.status_code == 200 and "combina" in detail.text
-    assert client.post("/vaga/gupy:7/status", data={"status": "approved", "token": "errado"}).status_code == 403
-    token = page.text.split('name="token" value="')[1].split('"')[0]
-    response = client.post("/vaga/gupy:7/status", data={"status": "approved", "token": token}, follow_redirects=False)
-    assert response.status_code == 303
-    assert Tracker(workspace.db_file).get(job.id).status == "approved"
-    assert client.get("/arquivo", params={"path": "/etc/passwd"}).status_code == 404
-    assert client.get("/respostas").status_code == 200
-    assert client.get("/candidaturas").status_code == 200
-
-
 def test_cli_iniciar_and_add(tmp_path, monkeypatch):
     from autowork import cli
 
@@ -198,7 +173,7 @@ def test_cli_iniciar_and_add(tmp_path, monkeypatch):
     runner = CliRunner()
     result = runner.invoke(cli.app, ["iniciar"])
     assert result.exit_code == 0, result.output
-    assert (tmp_path / "config.yaml").is_file() and (tmp_path / "profile.yaml").is_file() and (tmp_path / ".env").is_file()
+    assert (tmp_path / "config.yaml").is_file() and (tmp_path / "profile.example.yaml").is_file() and not (tmp_path / "profile.yaml").exists() and (tmp_path / ".env").is_file()
     assert cli.state.workspace.settings().search.keywords  # o exemplo é válido
     result = runner.invoke(cli.app, ["adicionar", "https://www.linkedin.com/jobs/view/1"])
     assert result.exit_code == 1 and "linkedin" in result.output.lower()

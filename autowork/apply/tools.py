@@ -77,10 +77,10 @@ TOOLS: list[dict[str, Any]] = [
             "summary": {"type": "string", "description": "O que você preencheu, ou por que está bloqueado, em português."},
             "blocked_reason": {
                 "type": "string",
-                "enum": ["none", "captcha", "login", "closed", "missing_info", "assessment", "broken_page", "other"],
-                "description": "none se ready. missing_info: falta um dado que não pode ser inventado (documento, endereço, referência, qualificação). assessment: teste/vídeo que só o candidato pode fazer.",
+                "enum": ["none", "captcha", "login", "closed", "missing_info", "assessment", "broken_page", "email_only", "other"],
+                "description": "none se ready. missing_info: falta um dado que não pode ser inventado (documento, endereço, referência, qualificação). assessment: teste/vídeo que só o candidato pode fazer. email_only: a vaga não tem formulário e pede o currículo por e-mail.",
             },
-            "missing_field": {"type": "string", "description": "Qual campo/dado faltou, quando missing_info."},
+            "missing_field": {"type": "string", "description": "Qual campo/dado faltou, quando missing_info. Quando email_only: o e-mail para onde mandar o currículo (e, depois de ' | ', o assunto pedido, se houver)."},
         },
         ["status", "submit_ref", "summary", "blocked_reason", "missing_field"],
     ),

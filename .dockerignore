@@ -1,0 +1,13 @@
+.git
+.venv
+**/node_modules
+**/__pycache__
+autowork/web/dist
+frontend/dist
+data
+workspace
+.env
+config.yaml
+profile.yaml
+*.egg-info
+docs/images

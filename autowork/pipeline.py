@@ -33,9 +33,38 @@ def make_http(workspace: Workspace, settings: Settings) -> Http:
     return Http(workspace.cache_dir, settings.search.cache_minutes, settings.search.requests_per_minute)
 
 
-def run_search(workspace: Workspace, settings: Settings, tracker: Tracker, profile: Profile | None, log: Log = print, http: Http | None = None) -> SearchStats:
+def open_browser(workspace: Workspace, settings: Settings, headless: bool | None = None):
+    """O navegador do robô, com o perfil salvo (logins feitos nele continuam valendo)."""
+    from autowork.apply.browser import BrowserSession
+
+    return BrowserSession(
+        workspace.browser_profile(settings),
+        settings.apply.headless if headless is None else headless,
+        chromium_path(settings),
+        settings.browser.slow_mo_ms,
+    )
+
+
+def sites_enabled(settings: Settings) -> bool:
+    return any(site.enabled for site in settings.search.sites.values())
+
+
+def run_search(
+    workspace: Workspace,
+    settings: Settings,
+    tracker: Tracker,
+    profile: Profile | None,
+    log: Log = print,
+    http: Http | None = None,
+    llm: LLM | None = None,
+    browser=None,
+    ask_human: Callable[[str], bool] | None = None,
+    should_stop: Callable[[], bool] = lambda: False,
+    sleep: Callable[[float], None] = time.sleep,
+) -> SearchStats:
+    """Busca nas APIs públicas e, se houver sites ativados, pelo navegador (LinkedIn, Indeed, Emprega Campinas...)."""
     if not settings.search.keywords:
-        raise ValueError("Defina search.keywords no config.yaml (ou rode 'autowork perfil importar' para sugerir).")
+        raise ValueError("Defina as palavras-chave da busca (Fontes no painel, ou search.keywords no config.yaml).")
     own_http = http is None
     http = http or make_http(workspace, settings)
     try:
@@ -44,17 +73,41 @@ def run_search(workspace: Workspace, settings: Settings, tracker: Tracker, profi
         if own_http:
             http.close()
     country = profile.personal.country if profile else "Brasil"
-    stats = SearchStats(found=len(report.jobs), per_source=report.per_source, errors=report.errors)
-    for job in report.jobs:
-        if not tracker.upsert_job(job):
-            continue
-        stats.new += 1
-        verdict = judge(job, settings.search, country)
-        if verdict.keep:
-            stats.kept += 1
+    stats = SearchStats(per_source=dict(report.per_source), errors=dict(report.errors))
+    jobs = list(report.jobs)
+
+    def store(found: list) -> None:
+        for job in found:
+            stats.found += 1
+            if not tracker.upsert_job(job):
+                continue
+            stats.new += 1
+            verdict = judge(job, settings.search, country)
+            if verdict.keep:
+                stats.kept += 1
+            else:
+                stats.filtered += 1
+                tracker.set_status(job.id, "filtered", verdict.reason)
+
+    store(jobs)
+    if sites_enabled(settings) and not should_stop():
+        from autowork.sources.browser_search import BrowserSearch
+
+        def run_sites(session) -> None:
+            searcher = BrowserSearch(
+                session, settings.search, llm, settings.llm.fast_model, log=log, known=tracker.has_job,
+                ask_human=ask_human, sleep=sleep, should_stop=should_stop,
+            )
+            site_report = searcher.run()
+            stats.per_source.update(site_report.per_site)
+            stats.errors.update(site_report.errors)
+            store(site_report.jobs)
+
+        if browser is not None:
+            run_sites(browser)
         else:
-            stats.filtered += 1
-            tracker.set_status(job.id, "filtered", verdict.reason)
+            with open_browser(workspace, settings) as session:
+                run_sites(session)
     tracker.event(None, "search", f"{stats.found} encontradas, {stats.new} novas, {stats.kept} passaram no filtro")
     return stats
 
@@ -113,9 +166,10 @@ def apply_queue(
     jobs: list[StoredJob] | None = None,
     limit: int | None = None,
     sleep: Callable[[float], None] = time.sleep,
+    browser=None,
+    should_stop: Callable[[], bool] = lambda: False,
 ) -> list[tuple[StoredJob, object]]:
     """Candidata-se às vagas aprovadas (ou às dadas), uma por vez, com pausa entre elas e limite diário."""
-    from autowork.apply.browser import BrowserSession
     from autowork.apply.hints import load_hints
     from autowork.apply.runner import Applier
 
@@ -125,12 +179,13 @@ def apply_queue(
     if not queue:
         return results
     hints = load_hints(workspace.root)
-    session = BrowserSession(
-        workspace.browser_profile(settings), settings.apply.headless, chromium_path(settings), settings.browser.slow_mo_ms
-    )
-    with session as browser:
-        applier = Applier(workspace, settings, profile, tracker, llm, ui, browser, hints)
+
+    def run(session) -> None:
+        applier = Applier(workspace, settings, profile, tracker, llm, ui, session, hints)
         for index, stored in enumerate(queue):
+            if should_stop():
+                ui.log("Parado por você.")
+                break
             if tracker.sent_today() >= settings.apply.max_applications_per_day:
                 ui.log(f"Limite diário de {settings.apply.max_applications_per_day} candidaturas atingido. O resto fica para amanhã.")
                 break
@@ -138,9 +193,15 @@ def apply_queue(
             outcome = applier.apply(stored)
             results.append((stored, outcome))
             ui.log(f"   → {outcome.words()} (US$ {outcome.cost:.3f})")
-            if index < len(queue) - 1 and outcome.status in ("submitted", "unconfirmed", "dry_run", "blocked"):
+            if index < len(queue) - 1 and outcome.status in ("submitted", "unconfirmed", "dry_run", "blocked") and not should_stop():
                 low, high = settings.apply.delay_between_applications_s
                 pause = random.uniform(min(low, high), max(low, high))
                 ui.log(f"   Pausa de {pause:.0f}s antes da próxima (ritmo humano, sem sobrecarregar os sites)…")
                 sleep(pause)
+
+    if browser is not None:
+        run(browser)
+    else:
+        with open_browser(workspace, settings) as session:
+            run(session)
     return results

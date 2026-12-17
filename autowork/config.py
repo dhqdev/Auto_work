@@ -19,12 +19,22 @@ CONFIG_FILE = "config.yaml"
 PROFILE_FILE = "profile.yaml"
 KEY_ENV = "OPENROUTER_API_KEY"
 IMAP_PASSWORD_ENV = "AUTOWORK_IMAP_PASSWORD"
+SMTP_PASSWORD_ENV = "AUTOWORK_SMTP_PASSWORD"
 CHROMIUM_ENV = "AUTOWORK_CHROMIUM_PATH"
 HOME_ENV = "AUTOWORK_HOME"
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 
-# Sites cujos termos de uso proíbem automação de candidaturas: o robô nunca se candidata por eles.
-BLOCKED_HOSTS = ("linkedin.com", "indeed.com", "glassdoor.com", "glassdoor.com.br", "catho.com.br", "infojobs.com.br")
+# Sites cujos termos de uso proíbem robôs. O Auto_work só busca e se candidata neles se você ativar o site
+# em search.sites E marcar accept_terms_risk: true (você assume o risco de a conta ser limitada pelo site).
+# Sem isso, vagas desses sites são descartadas e nunca recebem candidatura automática.
+TERMS_RESTRICTED = {
+    "linkedin.com": "linkedin",
+    "indeed.com": "indeed",
+    "glassdoor.com": "glassdoor",
+    "glassdoor.com.br": "glassdoor",
+    "catho.com.br": "catho",
+    "infojobs.com.br": "infojobs",
+}
 
 
 class ConfigError(Exception):
@@ -71,6 +81,45 @@ def _default_sources() -> dict[str, SourceSettings]:
     }
 
 
+class SiteSettings(BaseModel):
+    """Um site de vagas pesquisado pelo navegador do robô (LinkedIn, Indeed, Emprega Campinas...)."""
+
+    enabled: bool = False
+    # Obrigatório nos sites cujos termos proíbem robôs (LinkedIn, Indeed, Catho, InfoJobs).
+    accept_terms_risk: bool = False
+    # Quantas vagas novas abrir por rodada neste site (cada uma é uma página visitada).
+    max_results: int = 25
+    # Só no LinkedIn: buscar apenas vagas com "Candidatura simplificada" (o robô consegue concluir).
+    easy_apply_only: bool = True
+    # Sites próprios: nome, endereço de busca com {keywords} e {location}, e (opcional) um regex dos links de vaga.
+    label: str = ""
+    search_url: str = ""
+    link_pattern: str = ""
+    requires_login: bool = False
+
+
+def _default_sites() -> dict[str, SiteSettings]:
+    return {
+        name: SiteSettings()
+        for name in ("linkedin", "indeed", "empregacampinas", "vagascom", "infojobs", "catho")
+    }
+
+
+class MonitorSettings(BaseModel):
+    """O robô de plantão: de tempos em tempos busca, avalia e (se você quiser) se candidata sozinho."""
+
+    enabled: bool = False
+    interval_minutes: int = 180
+    # Só roda dentro deste horário (hora local, 0-24).
+    active_hours: tuple[int, int] = (8, 22)
+    search: bool = True
+    score: bool = True
+    # Candidata-se às vagas aprovadas a cada rodada (respeitando apply.mode e os limites diários).
+    apply: bool = False
+    # No modo review, quanto tempo esperar sua confirmação no painel antes de deixar a vaga para depois.
+    confirm_timeout_minutes: int = 30
+
+
 class SearchSettings(BaseModel):
     keywords: list[str] = Field(default_factory=list)
     locations: list[str] = Field(default_factory=list)
@@ -84,6 +133,15 @@ class SearchSettings(BaseModel):
     requests_per_minute: int = 30
     cache_minutes: int = 60
     sources: dict[str, SourceSettings] = Field(default_factory=_default_sources)
+    sites: dict[str, SiteSettings] = Field(default_factory=_default_sites)
+    # Pausa (segundos) entre páginas abertas nos sites pesquisados pelo navegador.
+    site_delay_s: tuple[float, float] = (2.5, 6.0)
+
+
+def allowed_restricted_hosts(search: "SearchSettings") -> set[str]:
+    """Os sites restritos que você liberou (accept_terms_risk) para busca e candidatura."""
+    accepted = {name for name, site in search.sites.items() if site.accept_terms_risk}
+    return {host for host, name in TERMS_RESTRICTED.items() if name in accepted}
 
 
 class MatchingSettings(BaseModel):
@@ -116,12 +174,19 @@ class ApplySettings(BaseModel):
 
 
 class EmailSettings(BaseModel):
-    """Leitura (somente leitura) do seu e-mail para pegar códigos de verificação. Opcional."""
+    """Seu e-mail. IMAP (somente leitura) pega códigos de verificação; SMTP envia candidaturas para vagas
+    que pedem "mande o currículo para rh@empresa" (comum no Emprega Campinas). Ambos opcionais."""
 
     imap_host: str = ""
     imap_port: int = 993
     address: str = ""
     folder: str = "INBOX"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    # Nome que aparece como remetente (vazio = o nome do perfil).
+    sender_name: str = ""
+    # Candidatar-se por e-mail quando a vaga só aceita assim.
+    apply_by_email: bool = True
 
 
 class BrowserSettings(BaseModel):
@@ -138,6 +203,7 @@ class Settings(BaseModel):
     apply: ApplySettings = Field(default_factory=ApplySettings)
     email: EmailSettings = Field(default_factory=EmailSettings)
     browser: BrowserSettings = Field(default_factory=BrowserSettings)
+    monitor: MonitorSettings = Field(default_factory=MonitorSettings)
 
 
 class Workspace:
@@ -178,6 +244,16 @@ class Workspace:
         return path
 
     @property
+    def uploads_dir(self) -> Path:
+        path = self.data_dir / "uploads"
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+
+    @property
+    def env_file(self) -> Path:
+        return self.root / ".env"
+
+    @property
     def cache_dir(self) -> Path:
         path = self.data_dir / "cache"
         path.mkdir(parents=True, exist_ok=True)
@@ -193,7 +269,7 @@ class Workspace:
 
 def load_settings(path: Path) -> Settings:
     if not path.is_file():
-        return Settings()
+        return _environment_overrides(Settings())
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8-sig")) or {}
     except yaml.YAMLError as error:
@@ -207,12 +283,68 @@ def load_settings(path: Path) -> Settings:
             sources[name] = SourceSettings.model_validate(value or {})
         except ValidationError as error:
             raise ConfigError(f"Fonte '{name}' inválida em {path.name}: {error}") from error
+    sites = _default_sites()
+    for name, value in ((raw.get("search") or {}).get("sites") or {}).items():
+        try:
+            sites[name] = SiteSettings.model_validate(value or {})
+        except ValidationError as error:
+            raise ConfigError(f"Site '{name}' inválido em {path.name}: {error}") from error
     raw.setdefault("search", {})
-    raw["search"] = {**(raw["search"] or {}), "sources": sources}
+    raw["search"] = {**(raw["search"] or {}), "sources": sources, "sites": sites}
     try:
-        return Settings.model_validate(raw)
+        settings = Settings.model_validate(raw)
     except ValidationError as error:
         raise ConfigError(f"{path.name} tem um valor inválido:\n{error}") from error
+    return _environment_overrides(settings)
+
+
+def _environment_overrides(settings: Settings) -> Settings:
+    # No Docker não há tela: o navegador roda sempre sem janela.
+    if os.environ.get("AUTOWORK_HEADLESS", "").strip() in ("1", "true", "yes"):
+        settings.apply.headless = True
+    return settings
+
+
+CONFIG_HEADER = (
+    "# Configuração do Auto_work (também editável pelo painel: autowork painel).\n"
+    "# Segredos (chave da OpenRouter, senhas de e-mail) ficam no .env, nunca aqui.\n"
+)
+
+
+def save_settings(path: Path, settings: Settings) -> Path:
+    data = settings.model_dump(mode="json")
+    path.write_text(CONFIG_HEADER + yaml.safe_dump(data, allow_unicode=True, sort_keys=False, width=120), encoding="utf-8")
+    return path
+
+
+SECRET_NAMES = {"openrouter_api_key": KEY_ENV, "imap_password": IMAP_PASSWORD_ENV, "smtp_password": SMTP_PASSWORD_ENV}
+
+
+def save_secrets(env_file: Path, values: dict[str, str]) -> None:
+    """Grava segredos no .env (e no ambiente deste processo). Valor vazio apaga. Nunca vão para o Git."""
+    lines = env_file.read_text(encoding="utf-8").splitlines() if env_file.is_file() else []
+    for name, value in values.items():
+        variable = SECRET_NAMES[name]
+        value = value.strip().replace("\n", "")
+        lines = [line for line in lines if not line.strip().startswith(f"{variable}=")]
+        if value:
+            lines.append(f"{variable}={value}")
+            os.environ[variable] = value
+        else:
+            os.environ.pop(variable, None)
+    env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    try:
+        env_file.chmod(0o600)
+    except OSError:
+        pass
+
+
+def secrets_status() -> dict[str, bool]:
+    return {name: bool(os.environ.get(variable, "").strip()) for name, variable in SECRET_NAMES.items()}
+
+
+def smtp_password() -> str:
+    return os.environ.get(SMTP_PASSWORD_ENV, "").strip() or imap_password()
 
 
 def api_key() -> str:

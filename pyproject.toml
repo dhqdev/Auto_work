@@ -4,6 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "autowork"
+# O GitHub Actions troca este número pela versão da tag criada a cada push na main.
 version = "0.1.0"
 description = "Busca vagas, gera currículo e carta sob medida e se candidata sozinho, com IA via OpenRouter."
 readme = "README.md"
@@ -26,7 +27,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "build>=1.2"]
 
 [project.scripts]
 autowork = "autowork.cli:app"
@@ -35,7 +36,7 @@ autowork = "autowork.cli:app"
 include = ["autowork*"]
 
 [tool.setuptools.package-data]
-autowork = ["apply/hints/*.md", "documents/templates/*", "web/templates/*", "web/static/*", "templates/*"]
+autowork = ["apply/hints/*.md", "documents/templates/*", "web/dist/**/*", "templates/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

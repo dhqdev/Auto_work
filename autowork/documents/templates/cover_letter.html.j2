@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="{{ 'en' if letter.language == 'en' else 'pt-BR' }}">
+<head>
+<meta charset="utf-8">
+<title>{{ name }}</title>
+<style>
+  @page { size: A4; margin: 22mm 22mm 22mm 22mm; }
+  body { font-family: Arial, "Liberation Sans", "Helvetica Neue", Helvetica, sans-serif; font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; color: #1d1d1f; font-size: 11pt; line-height: 1.55; margin: 0; }
+  .name { font-size: 17pt; font-weight: 700; }
+  .contact { color: #3a3a3c; font-size: 9.6pt; margin-top: 3pt; }
+  .contact span + span::before { content: "  ·  "; color: #8e8e93; }
+  .meta { margin: 22pt 0 16pt; color: #3a3a3c; }
+  p { margin: 0 0 10pt; }
+  .closing { margin-top: 16pt; }
+</style>
+</head>
+<body>
+  <div class="name">{{ name }}</div>
+  <div class="contact">{% for part in contact %}<span>{{ part }}</span>{% endfor %}</div>
+  <div class="meta">{{ date }}<br>{{ company }}{% if role %} — {{ role }}{% endif %}</div>
+  {% if letter.greeting %}<p>{{ letter.greeting }}</p>{% endif %}
+  {% for paragraph in letter.paragraphs %}<p>{{ paragraph }}</p>{% endfor %}
+  <p class="closing">{{ letter.closing }}<br>{{ name }}</p>
+</body>
+</html>

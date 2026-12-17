@@ -1,0 +1,82 @@
+# Configuração do Auto_work. Tudo aqui é opcional: o que faltar usa o padrão.
+# Segredos (chave da OpenRouter, senha do e-mail) ficam no .env, nunca aqui.
+
+llm:
+  # Modelos da OpenRouter (veja https://openrouter.ai/models). Troque à vontade.
+  agent_model: deepseek/deepseek-v4.1-flash     # preenche os formulários (precisa de "tool calling")
+  writer_model: anthropic/claude-haiku-5.5      # escreve currículo e carta
+  fast_model: deepseek/deepseek-v4.1-flash      # avalia vagas, lê currículo, confere envio
+  temperature: 0.2
+  max_cost_per_application_usd: 0.50            # teto de gasto de IA por candidatura
+
+search:
+  # Títulos de vaga para buscar (em português e inglês ajuda).
+  keywords:
+    - desenvolvedor python
+    - python developer
+    - engenheiro de software
+  # Onde você aceita trabalhar presencial/híbrido. Vagas remotas são avaliadas à parte.
+  locations:
+    - São Paulo
+    - Brasil
+  remote_only: false
+  accept_remote: true
+  max_age_days: 21                  # ignora vagas mais antigas que isso
+  exclude_keywords:                 # palavras no título que descartam a vaga
+    - estágio
+    - estagiário
+    - intern
+  exclude_companies: []
+  max_results_per_source: 100
+  requests_per_minute: 30           # educação com as APIs dos sites
+  cache_minutes: 60
+
+  sources:
+    gupy:      { enabled: true }    # maior plataforma do Brasil (busca pública)
+    remotive:  { enabled: true }    # vagas remotas internacionais
+    himalayas: { enabled: false }
+    jobicy:    { enabled: false, options: { geo: brazil } }
+    arbeitnow: { enabled: false }
+    remoteok:  { enabled: false }
+    # Páginas de carreira de empresas específicas: liste os identificadores (como aparecem no link).
+    greenhouse:      { enabled: false, companies: [] }   # boards.greenhouse.io/<empresa>
+    lever:           { enabled: false, companies: [] }   # jobs.lever.co/<empresa>
+    ashby:           { enabled: false, companies: [] }   # jobs.ashbyhq.com/<empresa>
+    workable:        { enabled: false, companies: [] }   # apply.workable.com/<empresa>
+    smartrecruiters: { enabled: false, companies: [] }   # jobs.smartrecruiters.com/<empresa>
+    recruitee:       { enabled: false, companies: [] }   # <empresa>.recruitee.com
+
+matching:
+  use_llm: true
+  min_score: 65            # nota mínima (0-100) para aprovar
+  max_jobs_to_score: 60    # quantas vagas novas a IA avalia por rodada
+  batch_size: 6
+  auto_approve: false      # true = aprova sozinho as vagas com nota >= min_score
+
+documents:
+  tailor_resume: true      # adapta o currículo a cada vaga (sem inventar nada)
+  cover_letter: true
+  language: auto           # auto (idioma da vaga), pt ou en
+
+apply:
+  mode: review             # review = pergunta antes de enviar | auto = envia sozinho | dry_run = nunca envia
+  max_applications_per_run: 10
+  max_applications_per_day: 30
+  delay_between_applications_s: [45, 120]
+  max_steps: 90
+  headless: false          # false = você vê o navegador trabalhando (recomendado)
+  allow_account_creation: true   # cria conta em sites que exigem (Gupy, Workday) com seu e-mail
+  interactive: true        # pausa e te chama para CAPTCHA, testes e logins com 2 fatores
+
+# Opcional: o robô lê (só lê) seu e-mail para pegar códigos de verificação.
+# A senha vai no .env (AUTOWORK_IMAP_PASSWORD). No Gmail, use uma "senha de app".
+email:
+  imap_host: ""            # ex.: imap.gmail.com | outlook.office365.com
+  imap_port: 993
+  address: ""
+  folder: INBOX
+
+browser:
+  executable_path: ""      # vazio = Chromium do Playwright
+  profile_dir: data/browser-profile
+  slow_mo_ms: 0

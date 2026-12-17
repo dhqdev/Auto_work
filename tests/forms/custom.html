@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Custom widgets</title>
+<style>[role=listbox]{border:1px solid #ccc} [role=option]{padding:4px} .hidden{display:none}</style></head>
+<body>
+<label id="loc-label">Location *</label>
+<div id="loc" role="combobox" aria-labelledby="loc-label" aria-expanded="false" tabindex="0" style="border:1px solid #999;padding:6px;width:300px">Select...</div>
+<div id="loc-list" role="listbox" class="hidden">
+  <div role="option">Lisbon, Portugal</div>
+  <div role="option">São Paulo, Brazil</div>
+  <div role="option">Toronto, Canada</div>
+</div>
+<div role="radiogroup" aria-label="Do you need visa sponsorship?">
+  <div role="radio" aria-checked="false" tabindex="0" id="r-yes">Yes</div>
+  <div role="radio" aria-checked="false" tabindex="0" id="r-no">No</div>
+</div>
+<iframe id="frame" srcdoc="<label for='gh'>GitHub profile</label><input id='gh' name='gh'>" style="width:400px;height:80px"></iframe>
+<script>
+const loc = document.getElementById('loc'), list = document.getElementById('loc-list');
+loc.onclick = () => { list.classList.toggle('hidden'); loc.setAttribute('aria-expanded', list.classList.contains('hidden') ? 'false' : 'true'); };
+list.querySelectorAll('[role=option]').forEach(option => option.onclick = () => { loc.innerText = option.innerText; list.classList.add('hidden'); loc.setAttribute('aria-expanded', 'false'); });
+document.querySelectorAll('[role=radio]').forEach(radio => radio.onclick = () => {
+  document.querySelectorAll('[role=radio]').forEach(other => other.setAttribute('aria-checked', 'false'));
+  radio.setAttribute('aria-checked', 'true');
+});
+</script>
+</body>
+</html>

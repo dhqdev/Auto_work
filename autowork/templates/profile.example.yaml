@@ -1,0 +1,97 @@
+# Seu perfil: o robô usa SOMENTE o que está aqui para preencher formulários e escrever documentos.
+# Dica: rode "autowork perfil importar curriculo.pdf" para preencher a partir do currículo.
+personal:
+  full_name: Maria da Silva
+  first_name: Maria
+  last_name: da Silva
+  preferred_name: Maria
+  email: maria@example.com
+  phone: "(11) 91234-5678"
+  phone_country_code: "+55"
+  city: São Paulo
+  state: SP
+  country: Brasil
+  postal_code: ""
+  address: ""
+  linkedin: https://www.linkedin.com/in/mariadasilva
+  github: https://github.com/mariadasilva
+  portfolio: ""
+  website: ""
+  date_of_birth: ""
+  nationality: Brasileira
+  pronouns: ""
+headline: Desenvolvedora Python Pleno
+summary: >-
+  Desenvolvedora backend com 5 anos de experiência em Python, Django e APIs REST, em produtos de pagamentos
+  e varejo. Gosto de código testado, observabilidade e de trabalhar perto do produto.
+experience:
+  - company: Empresa Exemplo Pagamentos
+    title: Desenvolvedora Python Pleno
+    location: São Paulo, SP
+    start: 2022-03
+    end: ""
+    description: Backend da plataforma de pagamentos.
+    highlights:
+      - Criei a API de conciliação em Django REST Framework, processando 2 milhões de transações por dia.
+      - Reduzi o tempo de resposta do checkout em 40% com cache Redis e consultas otimizadas.
+    technologies: [Python, Django, PostgreSQL, Redis, AWS]
+  - company: Loja Exemplo
+    title: Desenvolvedora Júnior
+    location: Campinas, SP
+    start: 2020-01
+    end: 2022-02
+    description: ""
+    highlights:
+      - Desenvolvi integrações com marketplaces em Python e Flask.
+    technologies: [Python, Flask, MySQL]
+education:
+  - institution: Universidade Exemplo
+    degree: Bacharelado
+    field: Ciência da Computação
+    start: "2016"
+    end: "2019"
+    status: concluído
+skills: [Python, Django, Flask, FastAPI, PostgreSQL, Redis, Docker, AWS, Git, Testes automatizados]
+languages:
+  - language: Português
+    level: Nativo
+  - language: Inglês
+    level: Avançado
+certifications:
+  - name: AWS Certified Cloud Practitioner
+    issuer: Amazon Web Services
+    year: "2023"
+projects: []
+preferences:
+  desired_roles: [Desenvolvedor Python, Backend Developer, Engenheiro de Software]
+  seniority: Pleno
+  salary_expectation: R$ 10.000/mês (CLT) ou R$ 14.000/mês (PJ)
+  salary_min_monthly_brl: 9000
+  contract_types: [CLT, PJ]
+  work_modes: [remoto, híbrido]
+  willing_to_relocate: false
+  willing_to_travel: true
+  notice_period: 30 dias
+  available_start: Em 30 dias
+  how_did_you_hear: Site de carreiras da empresa
+work_authorization:
+  authorized_countries: [Brasil]
+  requires_sponsorship: false
+  has_driver_license: true
+  driver_license_category: B
+# Opcional. Vazio = "Prefiro não informar" quando o formulário tiver essa opção.
+diversity:
+  gender: ""
+  ethnicity: ""
+  disability: ""
+  lgbtqia: ""
+  veteran: ""
+# Opcional. Alguns sites brasileiros exigem (ex.: CPF na Gupy). Ficam só no seu computador e
+# nunca são enviados à IA: o robô preenche esses campos direto.
+documents:
+  cpf: ""
+  rg: ""
+# Respostas prontas para perguntas que aparecem nos formulários.
+extra_answers:
+  "Você tem disponibilidade para trabalho presencial?": "Sim, em formato híbrido em São Paulo."
+  "Qual seu nível de inglês?": "Avançado"

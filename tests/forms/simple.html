@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Backend Engineer - Acme</title>
+<style>.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)} .error{color:#b00}</style></head>
+<body>
+<h1>Backend Engineer</h1>
+<p>Acme is hiring a Python backend engineer.</p>
+<form id="application" novalidate>
+  <label for="first_name">First Name *</label><input id="first_name" name="first_name" required>
+  <label for="last_name">Last Name *</label><input id="last_name" name="last_name" required>
+  <label for="email">Email *</label><input id="email" name="email" type="email" required>
+  <label for="phone">Phone</label><input id="phone" name="phone" type="tel">
+  <label for="country">Country *</label>
+  <select id="country" name="country" required><option value="">Select...</option><option value="us">United States</option><option value="br">Brazil</option><option value="pt">Portugal</option></select>
+  <fieldset><legend>Are you legally authorized to work in Brazil? *</legend>
+    <label><input type="radio" name="authorized" value="yes" required> Yes</label>
+    <label><input type="radio" name="authorized" value="no"> No</label>
+  </fieldset>
+  <div>
+    <span id="resume-label">Resume/CV *</span>
+    <input id="resume" name="resume" type="file" class="visually-hidden" aria-labelledby="resume-label" required>
+  </div>
+  <label for="why">Why do you want to work at Acme? *</label><textarea id="why" name="why" required></textarea>
+  <label><input type="checkbox" id="privacy" name="privacy" required> I agree to the privacy policy *</label>
+  <div id="errors" role="alert"></div>
+  <button type="submit" id="submit">Submit application</button>
+</form>
+<script>
+document.getElementById('application').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const form = event.target;
+  const missing = [];
+  for (const name of ['first_name', 'last_name', 'email', 'country', 'why']) if (!form[name].value) missing.push(name);
+  if (!form.querySelector('input[name=authorized]:checked')) missing.push('authorized');
+  if (!form.privacy.checked) missing.push('privacy');
+  if (!form.resume.files.length) missing.push('resume');
+  if (missing.length) { document.getElementById('errors').innerText = 'Please fill: ' + missing.join(', '); return; }
+  window.__submitted = {first: form.first_name.value, country: form.country.value, file: form.resume.files[0].name};
+  setTimeout(() => { document.body.innerHTML = '<h1>Thank you for applying!</h1><p>Your application has been received.</p>'; }, 300);
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}{{ stored.job.title }} — Auto_work{% endblock %}
+{% block content %}
+{% set job = stored.job %}
+<div class="card">
+  <h2 style="margin:0">{{ job.title }}</h2>
+  <div class="muted">{{ job.company }} · {{ job.location or ('Remoto' if job.remote else '') }}{% if job.region %} ({{ job.region }}){% endif %} · {{ job.source }}{% if job.posted_at %} · publicada em {{ job.posted_at.date() }}{% endif %}</div>
+  <div style="margin:8px 0">{% if job.salary %}Salário: {{ job.salary }} · {% endif %}{% if job.employment_type %}Contrato: {{ job.employment_type }} · {% endif %}<a href="{{ job.url }}" target="_blank" rel="noopener">Ver vaga original ↗</a></div>
+  <div class="row">
+    <span class="badge {{ stored.status }}">{{ labels.get(stored.status, stored.status) }}</span>
+    {% if stored.status_reason %}<span class="muted">{{ stored.status_reason }}</span>{% endif %}
+  </div>
+  <form method="post" action="/vaga/{{ quote(stored.id) }}/status" class="row" style="margin-top:12px">
+    <input type="hidden" name="token" value="{{ token }}">
+    <button class="primary" name="status" value="approved">Aprovar (colocar na fila)</button>
+    <button name="status" value="skipped">Ignorar</button>
+  </form>
+</div>
+
+{% if stored.score is not none %}
+<div class="card">
+  <h3 style="margin-top:0">Nota {{ stored.score }} {% if stored.score_details.verdict %}<span class="muted">· {{ stored.score_details.verdict }}</span>{% endif %}</h3>
+  <ul class="reasons">{% for reason in stored.score_details.get('reasons', []) %}<li>{{ reason }}</li>{% endfor %}</ul>
+  {% if stored.score_details.get('missing') %}<div><b>Lacunas:</b> {{ stored.score_details.missing | join('; ') }}</div>{% endif %}
+</div>
+{% endif %}
+
+{% if documents %}
+<div class="card">
+  <h3 style="margin-top:0">Documentos gerados</h3>
+  <a href="/arquivo?path={{ quote(documents.resume_pdf|string) }}" target="_blank">Currículo (PDF)</a>
+  {% if documents.cover_letter_pdf %} · <a href="/arquivo?path={{ quote(documents.cover_letter_pdf|string) }}" target="_blank">Carta de apresentação (PDF)</a>{% endif %}
+</div>
+{% endif %}
+
+{% for application in applications %}
+<div class="card">
+  <h3 style="margin-top:0">Candidatura #{{ application.id }} <span class="badge {{ application.status }}">{{ labels.get(application.status, application.status) }}</span></h3>
+  <div class="muted">{{ application.started_at }} · modo {{ application.mode }} · {{ application.steps }} passos · US$ {{ '%.3f' % application.cost_usd }}</div>
+  {% if application.reason %}<p><b>Motivo:</b> {{ application.reason }}</p>{% endif %}
+  {% if application.evidence %}<p><b>A página disse:</b> {{ application.evidence }}</p>{% endif %}
+  {% if application.summary %}<p class="muted">{{ application.summary }}</p>{% endif %}
+  {% if application.fields %}
+  <details><summary>O que foi preenchido ({{ application.fields | length }})</summary>
+    <table>{% for field in application.fields %}<tr><td>{{ field.question }}</td><td>{{ field.answer }}</td></tr>{% endfor %}</table>
+  </details>
+  {% endif %}
+  {% if application.screenshot %}<a href="/arquivo?path={{ quote(application.screenshot) }}" target="_blank"><img class="shot" src="/arquivo?path={{ quote(application.screenshot) }}" alt="Print da página ao final"></a>{% endif %}
+</div>
+{% endfor %}
+
+<div class="card">
+  <h3 style="margin-top:0">Suas anotações</h3>
+  <form method="post" action="/vaga/{{ quote(stored.id) }}/notas">
+    <input type="hidden" name="token" value="{{ token }}">
+    <textarea name="notes">{{ stored.notes }}</textarea>
+    <button style="margin-top:8px">Salvar</button>
+  </form>
+</div>
+
+<div class="card">
+  <h3 style="margin-top:0">Descrição</h3>
+  <div class="description">{{ job.description }}</div>
+</div>
+
+{% if events %}
+<div class="card">
+  <h3 style="margin-top:0">Histórico</h3>
+  <table>{% for event in events %}<tr><td class="muted">{{ event.at }}</td><td>{{ event.message }}</td></tr>{% endfor %}</table>
+</div>
+{% endif %}
+{% endblock %}

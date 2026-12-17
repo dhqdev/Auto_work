@@ -1,0 +1,21 @@
+# Ambiente
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Segredos: nunca vão para o Git
+.env
+*.key
+
+# Seus dados pessoais e o que o app gera
+config.yaml
+profile.yaml
+data/
+workspace/
+*.pdf
+!tests/fixtures/*.pdf

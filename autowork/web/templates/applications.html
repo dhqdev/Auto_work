@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Candidaturas — Auto_work{% endblock %}
+{% block content %}
+<h2>Candidaturas</h2>
+<table>
+  <tr><th>#</th><th>Quando</th><th>Vaga</th><th>Empresa</th><th>Modo</th><th>Resultado</th><th>Detalhe</th><th>US$</th></tr>
+  {% for application in applications %}
+  <tr>
+    <td>{{ application.id }}</td>
+    <td class="muted">{{ application.started_at[:16].replace('T', ' ') }}</td>
+    <td><a href="/vaga/{{ quote(application.job_id) }}">{{ application.title }}</a></td>
+    <td>{{ application.company }}</td>
+    <td>{{ application.mode }}</td>
+    <td><span class="badge {{ application.status }}">{{ labels.get(application.status, application.status) }}</span></td>
+    <td>{{ application.evidence or application.reason }}</td>
+    <td>{{ '%.3f' % application.cost_usd }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="8" class="muted">Nenhuma candidatura ainda.</td></tr>
+  {% endfor %}
+</table>
+{% endblock %}
